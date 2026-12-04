@@ -89,11 +89,18 @@ def main() -> None:
     mcp.settings.host = args.host
     mcp.settings.port = args.port
     mcp.settings.transport_security = transport_security(args.allowed_host)
+    from .alfred_view import VIEW_PATH, build_view
+    view = build_view(os.environ.get("ALFRED_GARMIN_PASSWORD", ""), token, args.allowed_host)
     app = mcp.streamable_http_app()
     expected_token = token.encode("utf-8")
 
     async def authenticated_app(scope, receive, send):
         if scope["type"] == "http":
+            if view is not None and scope.get("path") in (
+                VIEW_PATH, VIEW_PATH + "/login", VIEW_PATH + "/logout"
+            ):
+                await view(scope, receive, send)
+                return
             supplied = [
                 value for name, value in scope.get("headers", ())
                 if name == b"x-auth-token"
