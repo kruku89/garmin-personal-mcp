@@ -113,6 +113,7 @@ async def dashboard():
         + section("Ostatnia noc", sleep, SLEEP_FIELDS)
         + section("HRV", hrv, HRV_FIELDS)
         + catalog()
+        + "<p>Sesja odnawia się po każdym odczycie przeglądu.</p>"
         + '<form method="post" action="/alfred/logout"><button>Wyloguj</button></form>'
     )
 
@@ -325,6 +326,13 @@ def build_view(password: str, mcp_token: str, allowed_hosts: list[str]):
         except (ValueError, UnicodeError):
             return False
 
+    def renew_session(response):
+        value = f"{int(time.time()) + SESSION_SECONDS}.{secrets.token_hex(16)}"
+        response.set_cookie(
+            COOKIE, f"{value}.{sign(value)}", path=VIEW_PATH,
+            secure=True, httponly=True, samesite="strict", max_age=SESSION_SECONDS,
+        )
+
     async def view(scope, receive, send):
         request = Request(scope, receive)
         path, method = scope["path"], scope["method"]
@@ -342,7 +350,11 @@ def build_view(password: str, mcp_token: str, allowed_hosts: list[str]):
         if method == "POST" and not same_origin:
             response = page("<p>Niedozwolone żądanie.</p>", 403)
         elif path == VIEW_PATH and method == "GET":
-            response = await dashboard() if valid(request.cookies.get(COOKIE, "")) else login()
+            if valid(request.cookies.get(COOKIE, "")):
+                response = await dashboard()
+                renew_session(response)
+            else:
+                response = login()
         elif path == VIEW_PATH and method == "POST":
             response = (
                 await tool_view(request, in_flight)
@@ -369,12 +381,8 @@ def build_view(password: str, mcp_token: str, allowed_hosts: list[str]):
                         pass
                 match = hmac.compare_digest(values.get("password", [""])[0].encode("utf-8"), key)
                 if values.get("username") == ["alfred"] and match:
-                    value = f"{int(time.time()) + SESSION_SECONDS}.{secrets.token_hex(16)}"
                     response = RedirectResponse(VIEW_PATH, status_code=303, headers=HEADERS)
-                    response.set_cookie(
-                        COOKIE, f"{value}.{sign(value)}", path=VIEW_PATH,
-                        secure=True, httponly=True, samesite="strict", max_age=SESSION_SECONDS,
-                    )
+                    renew_session(response)
                 else:
                     response = login("Nieprawidłowe dane logowania.", 401)
         elif path == VIEW_PATH + "/logout" and method == "POST":
