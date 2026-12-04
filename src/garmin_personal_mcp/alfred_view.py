@@ -21,7 +21,7 @@ SESSION_SECONDS = 7 * 86400
 HEADERS = {
     "Cache-Control": "no-store",
     "Content-Security-Policy": "default-src 'none'; form-action 'self'; frame-ancestors 'none'; base-uri 'none'",
-    "Referrer-Policy": "no-referrer",
+    "Referrer-Policy": "same-origin",
     "X-Content-Type-Options": "nosniff",
     "X-Robots-Tag": "noindex, nofollow",
 }
@@ -146,7 +146,13 @@ def build_view(password: str, mcp_token: str, allowed_hosts: list[str]):
             host = urlsplit(origin).hostname if origin else None
         except ValueError:
             host = None
-        if method == "POST" and (host not in trusted or not origin.startswith("https://")):
+        same_origin = host in trusted and origin.startswith("https://")
+        # A browser can omit Origin or serialize it as null. In that case
+        # accept only same-origin Fetch Metadata on the configured host.
+        request_host = request.headers.get("host", "").split(":", 1)[0].lower()
+        if origin in ("", "null") and request_host in trusted:
+            same_origin = request.headers.get("sec-fetch-site") == "same-origin"
+        if method == "POST" and not same_origin:
             response = page("<p>Niedozwolone żądanie.</p>", 403)
         elif path == VIEW_PATH and method == "GET":
             response = await dashboard() if valid(request.cookies.get(COOKIE, "")) else login()
