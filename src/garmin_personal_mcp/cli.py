@@ -1,6 +1,8 @@
 import argparse
 import logging
+import os
 import sys
+from secrets import compare_digest
 
 from mcp.server.transport_security import TransportSecuritySettings
 
@@ -77,10 +79,36 @@ def main() -> None:
     if not args.http:
         mcp.run()
         return
+    token = os.environ.get("SERVER_AUTH_TOKEN", "")
+    if not token.strip():
+        parser.error("SERVER_AUTH_TOKEN is required for HTTP transport")
+
+    import uvicorn
+    from starlette.responses import JSONResponse
+
     mcp.settings.host = args.host
     mcp.settings.port = args.port
     mcp.settings.transport_security = transport_security(args.allowed_host)
-    mcp.run(transport="streamable-http")
+    app = mcp.streamable_http_app()
+    expected_token = token.encode("utf-8")
+
+    async def authenticated_app(scope, receive, send):
+        if scope["type"] == "http":
+            supplied = [
+                value for name, value in scope.get("headers", ())
+                if name == b"x-auth-token"
+            ]
+            if len(supplied) != 1 or not compare_digest(supplied[0], expected_token):
+                response = JSONResponse(
+                    {"error": "Unauthorized"},
+                    status_code=401,
+                    headers={"Cache-Control": "no-store"},
+                )
+                await response(scope, receive, send)
+                return
+        await app(scope, receive, send)
+
+    uvicorn.run(authenticated_app, host=args.host, port=args.port)
 
 
 if __name__ == "__main__":
